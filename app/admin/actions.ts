@@ -8,6 +8,7 @@ import { requireAdmin, logAudit } from "@/lib/session";
 import {
   assertDescendantOfRoot,
   createDriveFolder,
+  deleteDriveFile,
   getDriveRootFolderId,
   syncCaseWithDrive,
 } from "@/lib/drive";
@@ -367,6 +368,84 @@ export async function createCaseAction(input: {
         err instanceof Error
           ? err.message
           : "Failed to create case in Google Drive.",
+    };
+  }
+}
+
+export async function updateCaseStatusAction(input: {
+  caseId: string;
+  status: CaseStatus;
+}): Promise<{ ok: boolean; error?: string }> {
+  const adminCtx = await requireAdmin();
+
+  const existing = await prisma.case.findUnique({
+    where: { id: input.caseId },
+    select: { id: true, caseNumber: true, title: true },
+  });
+
+  if (!existing) {
+    return { ok: false, error: "Case not found." };
+  }
+
+  await prisma.case.update({
+    where: { id: input.caseId },
+    data: { status: input.status },
+  });
+
+  await logAudit({
+    userId: adminCtx.user.id,
+    userEmail: adminCtx.user.email,
+    action: "ADMIN_ACCESS_UPDATE",
+    caseId: existing.id,
+    targetName: `${existing.caseNumber} — ${existing.title}`,
+    details: { operation: "update_case_status", status: input.status },
+  });
+
+  revalidatePath("/admin");
+  revalidatePath("/cases");
+  revalidatePath(`/cases/${existing.id}`);
+  return { ok: true };
+}
+
+export async function deleteCaseAction(
+  caseId: string
+): Promise<{ ok: boolean; error?: string }> {
+  const adminCtx = await requireAdmin();
+
+  const existing = await prisma.case.findUnique({
+    where: { id: caseId },
+    select: { id: true, caseNumber: true, title: true, driveFolderId: true },
+  });
+
+  if (!existing) {
+    return { ok: false, error: "Case not found." };
+  }
+
+  try {
+    await deleteDriveFile(existing.driveFolderId);
+
+    await prisma.case.delete({
+      where: { id: caseId },
+    });
+
+    await logAudit({
+      userId: adminCtx.user.id,
+      userEmail: adminCtx.user.email,
+      action: "DELETE_FILE",
+      targetName: `${existing.caseNumber} — ${existing.title}`,
+      details: { type: "case", caseNumber: existing.caseNumber },
+    });
+
+    revalidatePath("/admin");
+    revalidatePath("/cases");
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Failed to delete case from Google Drive.",
     };
   }
 }

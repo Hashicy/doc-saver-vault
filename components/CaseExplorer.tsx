@@ -28,6 +28,7 @@ import { formatBytes, formatDate, getFileCategory } from "@/lib/format";
 import {
   extractDroppedItems,
   ensureFolderPathInCase,
+  expandFilesAndZips,
   DesktopFileWithPath,
 } from "@/lib/desktop-folder-upload";
 import {
@@ -488,7 +489,15 @@ export function CaseExplorer({
                 className="hidden"
                 onChange={(e) => {
                   if (e.target.files) {
-                    enqueueFiles(e.target.files);
+                    const items: DesktopFileWithPath[] = Array.from(
+                      e.target.files
+                    ).map((f) => ({
+                      file: f,
+                      relativePath: f.name,
+                    }));
+                    void expandFilesAndZips(items).then((resolved) =>
+                      enqueueDesktopItems(resolved)
+                    );
                     e.target.value = "";
                   }
                 }}
@@ -508,7 +517,9 @@ export function CaseExplorer({
                       file: f,
                       relativePath: f.webkitRelativePath || f.name,
                     }));
-                    void enqueueDesktopItems(items);
+                    void expandFilesAndZips(items).then((resolved) =>
+                      enqueueDesktopItems(resolved)
+                    );
                     e.target.value = "";
                   }
                 }}

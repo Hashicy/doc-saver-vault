@@ -28,6 +28,7 @@ import {
 import {
   extractDroppedItems,
   ensureFolderPathInCase,
+  expandFilesAndZips,
   DesktopFileWithPath,
 } from "@/lib/desktop-folder-upload";
 import {
@@ -38,6 +39,8 @@ import {
   revokeUserSessionsAction,
   deleteUserAction,
   createCaseAction,
+  updateCaseStatusAction,
+  deleteCaseAction,
   AccessGrantInput,
 } from "@/app/admin/actions";
 
@@ -153,6 +156,10 @@ export function AdminConsole({
   const [existingDriveFolderId, setExistingDriveFolderId] = useState("");
   const [creatingCase, setCreatingCase] = useState(false);
   const [syncingCaseId, setSyncingCaseId] = useState<string | null>(null);
+  const [deletingCase, setDeletingCase] = useState<AdminCaseOption | null>(
+    null
+  );
+  const [deletingCaseBusy, setDeletingCaseBusy] = useState(false);
   const [scanningVault, setScanningVault] = useState(false);
   const [importingDesktop, setImportingDesktop] = useState(false);
   const [desktopDragging, setDesktopDragging] = useState(false);
@@ -395,6 +402,47 @@ export function AdminConsole({
     } finally {
       setSyncingCaseId(null);
     }
+  }
+
+  async function handleCaseStatusChange(
+    caseId: string,
+    status: "ACTIVE" | "CLOSED" | "ARCHIVED"
+  ) {
+    setStatusBanner(null);
+    const res = await updateCaseStatusAction({ caseId, status });
+    if (!res.ok) {
+      setStatusBanner({
+        type: "error",
+        text: res.error || "Failed to update case status.",
+      });
+      return;
+    }
+    setStatusBanner({
+      type: "success",
+      text: `Updated case status to ${status}.`,
+    });
+    router.refresh();
+  }
+
+  async function handleDeleteCase() {
+    if (!deletingCase) return;
+    setDeletingCaseBusy(true);
+    const res = await deleteCaseAction(deletingCase.id);
+    setDeletingCaseBusy(false);
+    if (!res.ok) {
+      setStatusBanner({
+        type: "error",
+        text: res.error || "Failed to delete case.",
+      });
+      return;
+    }
+    const label = `${deletingCase.caseNumber} — ${deletingCase.title}`;
+    setDeletingCase(null);
+    setStatusBanner({
+      type: "success",
+      text: `Deleted case ${label} and moved its Drive folder to Trash.`,
+    });
+    router.refresh();
   }
 
   async function handleScanVaultRoot() {
@@ -1122,7 +1170,9 @@ export function AdminConsole({
                       file: f,
                       relativePath: f.webkitRelativePath || f.name,
                     }));
-                    void handleBulkDesktopImport(items);
+                    void expandFilesAndZips(items).then((resolved) =>
+                      handleBulkDesktopImport(resolved)
+                    );
                     e.target.value = "";
                   }
                 }}
@@ -1176,18 +1226,45 @@ export function AdminConsole({
                     </p>
                   </div>
 
-                  <button
-                    onClick={() => handleSyncCase(c.id)}
-                    disabled={syncingCaseId === c.id}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer self-start sm:self-auto"
-                  >
-                    <RefreshCw
-                      className={`w-3.5 h-3.5 ${
-                        syncingCaseId === c.id ? "animate-spin" : ""
-                      }`}
-                    />
-                    {syncingCaseId === c.id ? "Syncing..." : "Sync with Drive"}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                    <select
+                      value={c.status}
+                      onChange={(e) =>
+                        handleCaseStatusChange(
+                          c.id,
+                          e.target.value as "ACTIVE" | "CLOSED" | "ARCHIVED"
+                        )
+                      }
+                      aria-label={`Status for ${c.caseNumber}`}
+                      className="rounded-lg border border-zinc-200 bg-[#fafaf9] px-2.5 py-1.5 text-xs text-zinc-700 focus:border-[#679dcf] focus:outline-none"
+                    >
+                      <option value="ACTIVE">Active</option>
+                      <option value="CLOSED">Closed</option>
+                      <option value="ARCHIVED">Archived</option>
+                    </select>
+
+                    <button
+                      onClick={() => handleSyncCase(c.id)}
+                      disabled={syncingCaseId === c.id}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${
+                          syncingCaseId === c.id ? "animate-spin" : ""
+                        }`}
+                      />
+                      {syncingCaseId === c.id ? "Syncing..." : "Sync with Drive"}
+                    </button>
+
+                    <button
+                      onClick={() => setDeletingCase(c)}
+                      title="Delete case"
+                      className="inline-flex items-center gap-1 rounded-lg border border-red-200 px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Delete
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -1427,6 +1504,50 @@ export function AdminConsole({
                 className="rounded-lg bg-red-600 px-4 py-2 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer"
               >
                 {deletingUserBusy ? "Deleting..." : "Yes, Delete Account"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Case Confirmation Modal */}
+      {deletingCase && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/40 p-4">
+          <div className="w-full max-w-md bg-white border border-zinc-200 rounded-xl p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-serif-heading text-xl font-medium text-zinc-900">
+                Delete Case
+              </h3>
+              <button
+                onClick={() => setDeletingCase(null)}
+                className="text-zinc-500 hover:text-zinc-900 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-sm text-zinc-600">
+              Are you sure you want to delete{" "}
+              <span className="font-medium text-zinc-900">
+                {deletingCase.caseNumber} — {deletingCase.title}
+              </span>
+              ? Its Google Drive folder will be moved to Trash and all case
+              access grants and cached file records will be removed.
+            </p>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                onClick={() => setDeletingCase(null)}
+                className="rounded-lg border border-zinc-200 px-4 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleDeleteCase}
+                disabled={deletingCaseBusy}
+                className="rounded-lg bg-red-600 px-4 py-2 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+              >
+                {deletingCaseBusy ? "Deleting..." : "Yes, Delete Case"}
               </button>
             </div>
           </div>

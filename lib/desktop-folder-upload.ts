@@ -1,6 +1,115 @@
+import JSZip from "jszip";
+
 export interface DesktopFileWithPath {
   file: File;
   relativePath: string; // e.g. "CaseA/Subfolder/doc.pdf"
+}
+
+const MIME_BY_EXT: Record<string, string> = {
+  pdf: "application/pdf",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  svg: "image/svg+xml",
+  tif: "image/tiff",
+  tiff: "image/tiff",
+  txt: "text/plain",
+  md: "text/markdown",
+  csv: "text/csv",
+  json: "application/json",
+  xml: "application/xml",
+  html: "text/html",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ppt: "application/vnd.ms-powerpoint",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  mp4: "video/mp4",
+  mov: "video/quicktime",
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+};
+
+export function inferMimeTypeFromName(fileName: string): string {
+  const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
+  return MIME_BY_EXT[ext] || "application/octet-stream";
+}
+
+function isZipFile(file: File): boolean {
+  return (
+    file.name.toLowerCase().endsWith(".zip") ||
+    file.type === "application/zip" ||
+    file.type === "application/x-zip-compressed"
+  );
+}
+
+/**
+ * Extracts all non-junk entries from a .zip File into DesktopFileWithPath items,
+ * preserving nested folder structure and resolving MIME types from extensions.
+ */
+export async function expandZipFile(
+  zipFile: File,
+  parentPrefix = ""
+): Promise<DesktopFileWithPath[]> {
+  const zip = await JSZip.loadAsync(zipFile);
+  const extracted: DesktopFileWithPath[] = [];
+
+  const entries = Object.values(zip.files);
+  for (const entry of entries) {
+    if (entry.dir) continue;
+
+    // Skip macOS metadata artifacts
+    if (
+      entry.name.startsWith("__MACOSX/") ||
+      entry.name.includes("/__MACOSX/") ||
+      entry.name.endsWith(".DS_Store") ||
+      entry.name.split("/").pop()?.startsWith("._")
+    ) {
+      continue;
+    }
+
+    const blob = await entry.async("blob");
+    const fileName = entry.name.split("/").pop() || entry.name;
+    const mimeType = inferMimeTypeFromName(fileName);
+    const resolvedFile = new File([blob], fileName, { type: mimeType });
+
+    const cleanEntryPath = entry.name.replace(/^\/+/, "");
+    const relativePath = parentPrefix
+      ? `${parentPrefix}/${cleanEntryPath}`
+      : cleanEntryPath;
+
+    extracted.push({ file: resolvedFile, relativePath });
+  }
+
+  return extracted;
+}
+
+/**
+ * Automatically expands any .zip files in a list of DesktopFileWithPath items
+ * into their underlying PDFs, images, documents, and folders.
+ */
+export async function expandFilesAndZips(
+  items: DesktopFileWithPath[]
+): Promise<DesktopFileWithPath[]> {
+  const resolved: DesktopFileWithPath[] = [];
+
+  for (const item of items) {
+    if (item.file.name === ".DS_Store") continue;
+
+    if (isZipFile(item.file)) {
+      const parts = item.relativePath.split("/").filter(Boolean);
+      const parentPrefix = parts.length > 1 ? parts.slice(0, -1).join("/") : "";
+      const innerItems = await expandZipFile(item.file, parentPrefix);
+      resolved.push(...innerItems);
+    } else {
+      resolved.push(item);
+    }
+  }
+
+  return resolved;
 }
 
 /**
@@ -23,7 +132,7 @@ export async function extractDroppedItems(
         relativePath: f.webkitRelativePath || f.name,
       });
     }
-    return results;
+    return expandFilesAndZips(results);
   }
 
   async function readEntry(entry: FileSystemEntry, prefix: string): Promise<void> {
@@ -32,7 +141,6 @@ export async function extractDroppedItems(
       const file = await new Promise<File>((resolve, reject) => {
         fileEntry.file(resolve, reject);
       });
-      // Skip hidden OS metadata files like .DS_Store
       if (file.name === ".DS_Store") return;
       results.push({
         file,
@@ -43,7 +151,6 @@ export async function extractDroppedItems(
       const reader = dirEntry.createReader();
       const allEntries: FileSystemEntry[] = [];
 
-      // readEntries may return batches of 100
       while (true) {
         const batch = await new Promise<FileSystemEntry[]>((resolve, reject) => {
           reader.readEntries(resolve, reject);
@@ -63,7 +170,7 @@ export async function extractDroppedItems(
     await readEntry(entry, "");
   }
 
-  return results;
+  return expandFilesAndZips(results);
 }
 
 /**

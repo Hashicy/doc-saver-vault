@@ -1,16 +1,21 @@
 "use client";
 
-import { useState, FormEvent } from "react";
-import { useRouter } from "next/navigation";
+import { useState, useEffect, FormEvent } from "react";
 import { Lock, ArrowRight, ShieldCheck } from "lucide-react";
 import { signIn } from "@/lib/auth-client";
 
 export default function LoginPage() {
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    setLoading(false);
+    const onPageShow = () => setLoading(false);
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, []);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -29,8 +34,7 @@ export default function LoginPage() {
         return;
       }
 
-      router.push("/cases");
-      router.refresh();
+      window.location.assign("/cases");
     } catch {
       setError("Unable to sign in. Please verify your credentials.");
       setLoading(false);

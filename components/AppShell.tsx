@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { FolderKanban, Shield, LogOut, ShieldCheck } from "lucide-react";
 import { signOut } from "@/lib/auth-client";
 import type { AuthenticatedUser } from "@/lib/session";
@@ -14,12 +14,10 @@ export function AppShell({
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
-  const router = useRouter();
 
   async function handleSignOut() {
     await signOut();
-    router.push("/login");
-    router.refresh();
+    window.location.assign("/login");
   }
 
   return (
