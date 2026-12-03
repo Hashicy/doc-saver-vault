@@ -10,6 +10,7 @@ COPY . .
 
 # Build-time placeholders so Next.js + Prisma generate cleanly;
 # real secrets are injected at runtime by the hosting platform.
+ENV DATABASE_URL="postgresql://build:build@localhost:5432/build?schema=public"
 ENV BETTER_AUTH_SECRET="build-placeholder-secret-replace-at-runtime-32ch"
 ENV BETTER_AUTH_URL="http://localhost:3000"
 ENV NEXT_PUBLIC_APP_URL="http://localhost:3000"
