@@ -15,6 +15,80 @@ import {
 } from "@/lib/drive";
 import { inferMimeTypeFromName } from "@/lib/desktop-folder-upload";
 
+interface ExtractedEntry {
+  dirSegments: string[];
+  fileName: string;
+  buffer: Buffer;
+}
+
+async function collectZipEntries(
+  zipBuffer: Buffer,
+  zipFileName: string,
+  parentSegments: string[] = []
+): Promise<ExtractedEntry[]> {
+  const zip = await JSZip.loadAsync(zipBuffer);
+  const rawEntries: { entry: JSZip.JSZipObject; cleanPath: string }[] = [];
+
+  for (const entry of Object.values(zip.files)) {
+    if (entry.dir) continue;
+    if (
+      entry.name.startsWith("__MACOSX/") ||
+      entry.name.includes("/__MACOSX/") ||
+      entry.name.endsWith(".DS_Store") ||
+      entry.name.split("/").pop()?.startsWith("._")
+    ) {
+      continue;
+    }
+    const cleanPath = entry.name.replace(/^\/+/, "");
+    if (cleanPath) {
+      rawEntries.push({ entry, cleanPath });
+    }
+  }
+
+  if (rawEntries.length === 0) return [];
+
+  const topSegments = new Set(
+    rawEntries.map((r) => {
+      const parts = r.cleanPath.split("/").filter(Boolean);
+      return parts.length > 1 ? parts[0] : "";
+    })
+  );
+  const hasSingleTopFolder =
+    topSegments.size === 1 && !topSegments.has("");
+
+  const zipFolderName = zipFileName.replace(/\.zip$/i, "").trim() || "archive";
+  const baseSegments = hasSingleTopFolder
+    ? parentSegments
+    : [...parentSegments, zipFolderName];
+
+  const results: ExtractedEntry[] = [];
+
+  for (const { entry, cleanPath } of rawEntries) {
+    const parts = cleanPath.split("/").filter(Boolean);
+    const fileName = parts[parts.length - 1];
+    if (!fileName) continue;
+
+    const entryDirs = parts.slice(0, -1);
+    const nodeBuffer = await entry.async("nodebuffer");
+
+    if (fileName.toLowerCase().endsWith(".zip")) {
+      const nested = await collectZipEntries(nodeBuffer, fileName, [
+        ...baseSegments,
+        ...entryDirs,
+      ]);
+      results.push(...nested);
+    } else {
+      results.push({
+        dirSegments: [...baseSegments, ...entryDirs],
+        fileName,
+        buffer: nodeBuffer,
+      });
+    }
+  }
+
+  return results;
+}
+
 export async function POST(
   _request: NextRequest,
   context: { params: Promise<{ fileId: string }> }
@@ -52,7 +126,7 @@ export async function POST(
 
   if (
     !fileItem.name.toLowerCase().endsWith(".zip") &&
-    !fileItem.mimeType.includes("zip")
+    !fileItem.mimeType.toLowerCase().includes("zip")
   ) {
     return NextResponse.json(
       { error: "Selected file is not a ZIP archive." },
@@ -63,14 +137,13 @@ export async function POST(
   try {
     await assertDescendantOfRoot(fileItem.driveFileId);
 
-    // Stream ZIP bytes into memory (zero local disk storage)
     const { stream } = await getDriveFileStream(fileItem.driveFileId);
     const chunks: Buffer[] = [];
     for await (const chunk of stream) {
       chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
     }
     const zipBuffer = Buffer.concat(chunks);
-    const zip = await JSZip.loadAsync(zipBuffer);
+    const entries = await collectZipEntries(zipBuffer, fileItem.name);
 
     let baseDriveFolderId = fileItem.case.driveFolderId;
     if (fileItem.folderId) {
@@ -135,49 +208,33 @@ export async function POST(
     let extractedCount = 0;
     let addedBytes = BigInt(0);
 
-    for (const entry of Object.values(zip.files)) {
-      if (entry.dir) continue;
-      if (
-        entry.name.startsWith("__MACOSX/") ||
-        entry.name.includes("/__MACOSX/") ||
-        entry.name.endsWith(".DS_Store") ||
-        entry.name.split("/").pop()?.startsWith("._")
-      ) {
-        continue;
-      }
-
-      const cleanParts = entry.name.split("/").filter(Boolean);
-      const fileName = cleanParts[cleanParts.length - 1];
-      if (!fileName) continue;
-
-      const dirSegments = cleanParts.slice(0, -1);
-      const target = await ensureFolder(dirSegments);
-      const mimeType = inferMimeTypeFromName(fileName);
-      const nodeBuffer = await entry.async("nodebuffer");
+    for (const item of entries) {
+      const target = await ensureFolder(item.dirSegments);
+      const mimeType = inferMimeTypeFromName(item.fileName);
 
       const uploaded = await drive.files.create({
         supportsAllDrives,
         fields: "id, name, mimeType, size, modifiedTime",
         requestBody: {
-          name: fileName,
+          name: item.fileName,
           parents: [target.driveFolderId],
         },
         media: {
           mimeType,
-          body: Readable.from(nodeBuffer),
+          body: Readable.from(item.buffer),
         },
       });
 
       if (!uploaded.data.id) continue;
 
-      const sizeBytes = BigInt(uploaded.data.size ?? nodeBuffer.length);
+      const sizeBytes = BigInt(uploaded.data.size ?? item.buffer.length);
       addedBytes += sizeBytes;
       extractedCount++;
 
       await prisma.fileItem.upsert({
         where: { driveFileId: uploaded.data.id },
         create: {
-          name: uploaded.data.name || fileName,
+          name: uploaded.data.name || item.fileName,
           mimeType: uploaded.data.mimeType || mimeType,
           sizeBytes,
           driveFileId: uploaded.data.id,
@@ -189,7 +246,7 @@ export async function POST(
             : new Date(),
         },
         update: {
-          name: uploaded.data.name || fileName,
+          name: uploaded.data.name || item.fileName,
           mimeType: uploaded.data.mimeType || mimeType,
           sizeBytes,
           folderId: target.id,
@@ -197,7 +254,6 @@ export async function POST(
       });
     }
 
-    // Move the original .zip to Drive Trash and remove its DB record
     await deleteDriveFile(fileItem.driveFileId);
     await prisma.fileItem.delete({ where: { id: fileItem.id } });
 

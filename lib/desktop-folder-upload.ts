@@ -39,29 +39,27 @@ export function inferMimeTypeFromName(fileName: string): string {
 }
 
 function isZipFile(file: File): boolean {
+  const m = file.type.toLowerCase();
   return (
     file.name.toLowerCase().endsWith(".zip") ||
-    file.type === "application/zip" ||
-    file.type === "application/x-zip-compressed"
+    m.includes("zip")
   );
 }
 
 /**
  * Extracts all non-junk entries from a .zip File into DesktopFileWithPath items,
- * preserving nested folder structure and resolving MIME types from extensions.
+ * always resolving into a folder (using the zip's name when entries are flat/multi-root)
+ * and recursively extracting any nested .zip files.
  */
 export async function expandZipFile(
   zipFile: File,
   parentPrefix = ""
 ): Promise<DesktopFileWithPath[]> {
   const zip = await JSZip.loadAsync(zipFile);
-  const extracted: DesktopFileWithPath[] = [];
+  const rawEntries: { entry: JSZip.JSZipObject; cleanPath: string }[] = [];
 
-  const entries = Object.values(zip.files);
-  for (const entry of entries) {
+  for (const entry of Object.values(zip.files)) {
     if (entry.dir) continue;
-
-    // Skip macOS metadata artifacts
     if (
       entry.name.startsWith("__MACOSX/") ||
       entry.name.includes("/__MACOSX/") ||
@@ -70,18 +68,50 @@ export async function expandZipFile(
     ) {
       continue;
     }
+    const cleanPath = entry.name.replace(/^\/+/, "");
+    if (!cleanPath) continue;
+    rawEntries.push({ entry, cleanPath });
+  }
 
+  if (rawEntries.length === 0) return [];
+
+  // Check if all entries already share a single top-level folder
+  const topSegments = new Set(
+    rawEntries.map((r) => {
+      const parts = r.cleanPath.split("/").filter(Boolean);
+      return parts.length > 1 ? parts[0] : "";
+    })
+  );
+  const hasSingleTopFolder =
+    topSegments.size === 1 && !topSegments.has("");
+
+  const zipFolderName = zipFile.name.replace(/\.zip$/i, "").trim() || "archive";
+  const effectivePrefix = hasSingleTopFolder
+    ? parentPrefix
+    : parentPrefix
+    ? `${parentPrefix}/${zipFolderName}`
+    : zipFolderName;
+
+  const extracted: DesktopFileWithPath[] = [];
+
+  for (const { entry, cleanPath } of rawEntries) {
     const blob = await entry.async("blob");
-    const fileName = entry.name.split("/").pop() || entry.name;
+    const fileName = cleanPath.split("/").pop() || cleanPath;
     const mimeType = inferMimeTypeFromName(fileName);
     const resolvedFile = new File([blob], fileName, { type: mimeType });
 
-    const cleanEntryPath = entry.name.replace(/^\/+/, "");
-    const relativePath = parentPrefix
-      ? `${parentPrefix}/${cleanEntryPath}`
-      : cleanEntryPath;
+    const relativePath = effectivePrefix
+      ? `${effectivePrefix}/${cleanPath}`
+      : cleanPath;
 
-    extracted.push({ file: resolvedFile, relativePath });
+    if (isZipFile(resolvedFile)) {
+      const parts = relativePath.split("/").filter(Boolean);
+      const nestedPrefix = parts.length > 1 ? parts.slice(0, -1).join("/") : "";
+      const nested = await expandZipFile(resolvedFile, nestedPrefix);
+      extracted.push(...nested);
+    } else {
+      extracted.push({ file: resolvedFile, relativePath });
+    }
   }
 
   return extracted;

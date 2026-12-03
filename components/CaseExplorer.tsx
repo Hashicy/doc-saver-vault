@@ -792,7 +792,7 @@ export function CaseExplorer({
                       {canEdit && (
                         <>
                           {(file.name.toLowerCase().endsWith(".zip") ||
-                            file.mimeType.includes("zip")) && (
+                            file.mimeType.toLowerCase().includes("zip")) && (
                             <button
                               onClick={() => handleExtractZip(file)}
                               disabled={extractingFileId === file.id}
@@ -898,7 +898,7 @@ export function CaseExplorer({
                   {canEdit && (
                     <>
                       {(file.name.toLowerCase().endsWith(".zip") ||
-                        file.mimeType.includes("zip")) && (
+                        file.mimeType.toLowerCase().includes("zip")) && (
                         <button
                           onClick={() => handleExtractZip(file)}
                           disabled={extractingFileId === file.id}
