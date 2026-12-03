@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import { requireSession } from "@/lib/session";
 import { ChangePasswordForm } from "./ChangePasswordForm";
 
@@ -5,6 +6,10 @@ export const instant = false;
 
 export default async function ChangePasswordPage() {
   const ctx = await requireSession({ allowPasswordChange: true });
+
+  if (!ctx.user.mustChangePassword) {
+    redirect(ctx.user.role === "admin" ? "/admin" : "/cases");
+  }
 
   return (
     <main className="min-h-screen flex items-center justify-center bg-[#fafaf9] px-4 py-12">
