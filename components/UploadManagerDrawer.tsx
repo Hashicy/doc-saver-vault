@@ -14,8 +14,8 @@ import {
 } from "lucide-react";
 import { formatBytes } from "@/lib/format";
 
-// 5 MB chunk size (multiple of 256 KB as required by Google Drive Resumable Upload API)
-const CHUNK_SIZE = 5 * 1024 * 1024;
+// 3 MB chunk size (multiple of 256 KB for Google Drive, and under Vercel's 4.5 MB body limit)
+const CHUNK_SIZE = 3 * 1024 * 1024;
 const MAX_CHUNK_RETRIES = 3;
 
 export interface UploadTask {
