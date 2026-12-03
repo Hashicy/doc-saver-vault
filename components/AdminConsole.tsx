@@ -119,6 +119,11 @@ export function AdminConsole({
   const [newGrants, setNewGrants] = useState<AccessGrantInput[]>([]);
   const [copiedNewCreds, setCopiedNewCreds] = useState(false);
   const [creatingUser, setCreatingUser] = useState(false);
+  const [lastCreatedCreds, setLastCreatedCreds] = useState<{
+    email: string;
+    password: string;
+  } | null>(null);
+  const [copiedLastCreds, setCopiedLastCreds] = useState(false);
 
   // Edit Access modal state
   const [editingAccessUser, setEditingAccessUser] =
@@ -188,10 +193,13 @@ export function AdminConsole({
     setCreatingUser(true);
     setStatusBanner(null);
 
+    const createdEmail = newEmail.trim().toLowerCase();
+    const createdPassword = newTempPassword;
+
     const res = await createUserAction({
       name: newName,
-      email: newEmail,
-      temporaryPassword: newTempPassword,
+      email: createdEmail,
+      temporaryPassword: createdPassword,
       role: newRole,
       grants: newGrants,
     });
@@ -205,9 +213,11 @@ export function AdminConsole({
       return;
     }
 
+    setLastCreatedCreds({ email: createdEmail, password: createdPassword });
+    setCopiedLastCreds(false);
     setStatusBanner({
       type: "success",
-      text: `Created account for ${newEmail}. Copy their temporary credentials before leaving.`,
+      text: `Created account for ${createdEmail}. Use the Copy Credentials button below.`,
     });
     setNewName("");
     setNewEmail("");
@@ -239,9 +249,11 @@ export function AdminConsole({
 
   async function handleResetPassword() {
     if (!resettingUser) return;
+    const targetEmail = resettingUser.email;
+    const tempPass = resetTempPass;
     const res = await resetUserPasswordAction({
       userId: resettingUser.id,
-      newTemporaryPassword: resetTempPass,
+      newTemporaryPassword: tempPass,
     });
     if (!res.ok) {
       setStatusBanner({
@@ -251,9 +263,11 @@ export function AdminConsole({
       return;
     }
     setResettingUser(null);
+    setLastCreatedCreds({ email: targetEmail, password: tempPass });
+    setCopiedLastCreds(false);
     setStatusBanner({
       type: "success",
-      text: `Password reset for ${resettingUser.email}. All active sessions revoked.`,
+      text: `Password reset for ${targetEmail}. All active sessions revoked.`,
     });
     router.refresh();
   }
@@ -577,6 +591,53 @@ export function AdminConsole({
           >
             <X className="w-3.5 h-3.5" />
           </button>
+        </div>
+      )}
+
+      {lastCreatedCreds && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="text-xs text-zinc-800 space-y-0.5">
+            <p className="font-medium text-emerald-900">
+              Saved Credentials Ready to Share
+            </p>
+            <p className="font-mono">
+              Email: {lastCreatedCreds.email} · Temp Password:{" "}
+              {lastCreatedCreds.password}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const origin =
+                  typeof window !== "undefined" ? window.location.origin : "";
+                const text = `DocSaver Vault Login\nURL: ${origin}/login\nEmail: ${lastCreatedCreds.email}\nTemporary Password: ${lastCreatedCreds.password}\n(You will be prompted to set a personal password on first sign-in.)`;
+                navigator.clipboard.writeText(text);
+                setCopiedLastCreds(true);
+                setTimeout(() => setCopiedLastCreds(false), 2000);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-medium text-emerald-900 hover:bg-emerald-50 cursor-pointer"
+            >
+              {copiedLastCreds ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  Copied!
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" />
+                  Copy Credentials
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setLastCreatedCreds(null)}
+              className="text-zinc-500 hover:text-zinc-900 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       )}
 
