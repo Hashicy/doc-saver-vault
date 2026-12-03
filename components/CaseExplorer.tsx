@@ -91,6 +91,8 @@ export function CaseExplorer({
   const [moveTargetFolderId, setMoveTargetFolderId] = useState<string>("");
   const [fileActionBusy, setFileActionBusy] = useState(false);
   const [deletingFile, setDeletingFile] = useState<ExplorerFileItem | null>(null);
+  const [deletingFolder, setDeletingFolder] =
+    useState<ExplorerFolderItem | null>(null);
 
   // New folder state
   const [creatingFolder, setCreatingFolder] = useState(false);
@@ -352,6 +354,31 @@ export function CaseExplorer({
     } catch (err) {
       setSyncMessage(
         err instanceof Error ? err.message : "Failed to delete file."
+      );
+    } finally {
+      setFileActionBusy(false);
+    }
+  }
+
+  async function handleDeleteFolder() {
+    if (!deletingFolder) return;
+    setFileActionBusy(true);
+    setSyncMessage(null);
+    try {
+      const res = await fetch(
+        `/api/cases/${caseInfo.id}/folders/${deletingFolder.id}`,
+        { method: "DELETE" }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Failed to delete folder.");
+      if (currentFolderId === deletingFolder.id) {
+        setCurrentFolderId(deletingFolder.parentId);
+      }
+      setDeletingFolder(null);
+      router.refresh();
+    } catch (err) {
+      setSyncMessage(
+        err instanceof Error ? err.message : "Failed to delete folder."
       );
     } finally {
       setFileActionBusy(false);
@@ -668,8 +695,22 @@ export function CaseExplorer({
                   <td className="py-3 px-4 text-xs text-[#9fa2a6]">
                     {formatDate(folder.createdAt)}
                   </td>
-                  <td className="py-3 px-4 text-right text-xs text-[#679dcf]">
-                    Open
+                  <td className="py-3 px-4 text-right whitespace-nowrap">
+                    <div className="inline-flex items-center gap-2">
+                      <span className="text-xs text-[#679dcf]">Open</span>
+                      {canEdit && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDeletingFolder(folder);
+                          }}
+                          title="Delete folder"
+                          className="p-1.5 rounded text-zinc-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -744,17 +785,33 @@ export function CaseExplorer({
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
           {visibleFolders.map((folder) => (
-            <button
+            <div
               key={folder.id}
               onClick={() => setCurrentFolderId(folder.id)}
-              className="text-left bg-white border border-zinc-200 rounded-xl p-4 hover:border-[#679dcf] transition-colors cursor-pointer"
+              className="text-left bg-white border border-zinc-200 rounded-xl p-4 hover:border-[#679dcf] transition-colors cursor-pointer flex flex-col justify-between"
             >
-              <Folder className="w-6 h-6 text-[#679dcf] mb-3" />
-              <p className="text-sm font-medium text-zinc-900 truncate">
-                {folder.name}
-              </p>
-              <p className="text-[11px] text-[#9fa2a6] mt-0.5">Folder</p>
-            </button>
+              <div>
+                <Folder className="w-6 h-6 text-[#679dcf] mb-3" />
+                <p className="text-sm font-medium text-zinc-900 truncate">
+                  {folder.name}
+                </p>
+                <p className="text-[11px] text-[#9fa2a6] mt-0.5">Folder</p>
+              </div>
+              {canEdit && (
+                <div className="mt-3 pt-2 border-t border-zinc-100 flex justify-end">
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setDeletingFolder(folder);
+                    }}
+                    title="Delete folder"
+                    className="text-zinc-400 hover:text-red-600 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
           ))}
 
           {visibleFiles.map((file) => (
@@ -908,6 +965,48 @@ export function CaseExplorer({
                 className="rounded-lg bg-red-600 px-4 py-2 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer"
               >
                 {fileActionBusy ? "Deleting..." : "Delete File"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Folder Confirmation Modal */}
+      {deletingFolder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/40 p-4">
+          <div className="w-full max-w-md bg-white border border-zinc-200 rounded-xl p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-serif-heading text-xl font-medium text-zinc-900">
+                Delete Folder
+              </h3>
+              <button
+                onClick={() => setDeletingFolder(null)}
+                className="text-zinc-500 hover:text-zinc-900 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-sm text-zinc-600">
+              Are you sure you want to delete{" "}
+              <span className="font-medium text-zinc-900">
+                {deletingFolder.name}
+              </span>{" "}
+              and all subfolders/files inside it? It will be moved to Google
+              Drive Trash.
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                onClick={() => setDeletingFolder(null)}
+                className="rounded-lg border border-zinc-200 px-4 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleDeleteFolder}
+                disabled={fileActionBusy}
+                className="rounded-lg bg-red-600 px-4 py-2 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+              >
+                {fileActionBusy ? "Deleting..." : "Yes, Delete Folder"}
               </button>
             </div>
           </div>

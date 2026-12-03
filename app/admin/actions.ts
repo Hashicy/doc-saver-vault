@@ -264,6 +264,40 @@ export async function revokeUserSessionsAction(
   return { ok: true, revokedCount: result.count };
 }
 
+export async function deleteUserAction(
+  userId: string
+): Promise<{ ok: boolean; error?: string }> {
+  const adminCtx = await requireAdmin();
+
+  if (userId === adminCtx.user.id) {
+    return { ok: false, error: "You cannot delete your own admin account." };
+  }
+
+  const target = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true, email: true, name: true },
+  });
+
+  if (!target) {
+    return { ok: false, error: "User not found." };
+  }
+
+  await prisma.user.delete({
+    where: { id: userId },
+  });
+
+  await logAudit({
+    userId: adminCtx.user.id,
+    userEmail: adminCtx.user.email,
+    action: "ADMIN_USER_UPDATE",
+    targetName: target.email,
+    details: { operation: "delete_user", deletedName: target.name },
+  });
+
+  revalidatePath("/admin");
+  return { ok: true };
+}
+
 export async function createCaseAction(input: {
   caseNumber: string;
   title: string;

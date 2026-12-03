@@ -18,6 +18,7 @@ import {
   X,
   FolderUp,
   FolderSearch,
+  Trash2,
 } from "lucide-react";
 import { formatBytes, formatDateTime } from "@/lib/format";
 import {
@@ -35,6 +36,7 @@ import {
   resetUserPasswordAction,
   toggleUserStatusAction,
   revokeUserSessionsAction,
+  deleteUserAction,
   createCaseAction,
   AccessGrantInput,
 } from "@/app/admin/actions";
@@ -134,6 +136,10 @@ export function AdminConsole({
   const [resettingUser, setResettingUser] = useState<AdminUserRow | null>(null);
   const [resetTempPass, setResetTempPass] = useState("");
   const [copiedResetCreds, setCopiedResetCreds] = useState(false);
+
+  // Delete User modal state
+  const [deletingUser, setDeletingUser] = useState<AdminUserRow | null>(null);
+  const [deletingUserBusy, setDeletingUserBusy] = useState(false);
 
   // Create Case form state
   const [caseNumber, setCaseNumber] = useState("");
@@ -303,6 +309,27 @@ export function AdminConsole({
     setStatusBanner({
       type: "success",
       text: `Revoked ${res.revokedCount ?? 0} active session(s) for ${user.email}.`,
+    });
+    router.refresh();
+  }
+
+  async function handleDeleteUser() {
+    if (!deletingUser) return;
+    setDeletingUserBusy(true);
+    const res = await deleteUserAction(deletingUser.id);
+    setDeletingUserBusy(false);
+    if (!res.ok) {
+      setStatusBanner({
+        type: "error",
+        text: res.error || "Failed to delete account.",
+      });
+      return;
+    }
+    const deletedEmail = deletingUser.email;
+    setDeletingUser(null);
+    setStatusBanner({
+      type: "success",
+      text: `Deleted account ${deletedEmail} and revoked all access.`,
     });
     router.refresh();
   }
@@ -880,6 +907,17 @@ export function AdminConsole({
                           <LogOut className="w-3 h-3" />
                           Revoke Sessions
                         </button>
+
+                        {u.id !== currentAdminId && (
+                          <button
+                            onClick={() => setDeletingUser(u)}
+                            title="Delete provisioned account"
+                            className="inline-flex items-center gap-1 rounded-md border border-red-200 px-2.5 py-1 text-xs text-red-600 hover:bg-red-50 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            Delete
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -1345,6 +1383,50 @@ export function AdminConsole({
                 className="rounded-lg bg-zinc-900 px-4 py-2 text-xs font-medium text-white hover:bg-zinc-800 cursor-pointer"
               >
                 Confirm Reset
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete User Confirmation Modal */}
+      {deletingUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/40 p-4">
+          <div className="w-full max-w-md bg-white border border-zinc-200 rounded-xl p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-serif-heading text-xl font-medium text-zinc-900">
+                Delete Account
+              </h3>
+              <button
+                onClick={() => setDeletingUser(null)}
+                className="text-zinc-500 hover:text-zinc-900 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-sm text-zinc-600">
+              Are you sure you want to permanently delete{" "}
+              <span className="font-medium text-zinc-900">
+                {deletingUser.name} ({deletingUser.email})
+              </span>
+              ? This will revoke all active sessions and remove all case/folder
+              permissions.
+            </p>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                onClick={() => setDeletingUser(null)}
+                className="rounded-lg border border-zinc-200 px-4 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleDeleteUser}
+                disabled={deletingUserBusy}
+                className="rounded-lg bg-red-600 px-4 py-2 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50 cursor-pointer"
+              >
+                {deletingUserBusy ? "Deleting..." : "Yes, Delete Account"}
               </button>
             </div>
           </div>
