@@ -23,6 +23,7 @@ import {
   ArrowRightLeft,
   FolderUp,
   X,
+  FileArchive,
 } from "lucide-react";
 import { formatBytes, formatDate, getFileCategory } from "@/lib/format";
 import {
@@ -94,6 +95,7 @@ export function CaseExplorer({
   const [deletingFile, setDeletingFile] = useState<ExplorerFileItem | null>(null);
   const [deletingFolder, setDeletingFolder] =
     useState<ExplorerFolderItem | null>(null);
+  const [extractingFileId, setExtractingFileId] = useState<string | null>(null);
 
   // New folder state
   const [creatingFolder, setCreatingFolder] = useState(false);
@@ -358,6 +360,28 @@ export function CaseExplorer({
       );
     } finally {
       setFileActionBusy(false);
+    }
+  }
+
+  async function handleExtractZip(file: ExplorerFileItem) {
+    setExtractingFileId(file.id);
+    setSyncMessage(null);
+    try {
+      const res = await fetch(`/api/files/${file.id}/extract`, {
+        method: "POST",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Failed to extract ZIP.");
+      setSyncMessage(
+        `Resolved ${file.name} into ${data.extractedCount} file(s).`
+      );
+      router.refresh();
+    } catch (err) {
+      setSyncMessage(
+        err instanceof Error ? err.message : "Failed to extract ZIP."
+      );
+    } finally {
+      setExtractingFileId(null);
     }
   }
 
@@ -767,6 +791,20 @@ export function CaseExplorer({
                       </a>
                       {canEdit && (
                         <>
+                          {(file.name.toLowerCase().endsWith(".zip") ||
+                            file.mimeType.includes("zip")) && (
+                            <button
+                              onClick={() => handleExtractZip(file)}
+                              disabled={extractingFileId === file.id}
+                              title="Extract & resolve ZIP contents"
+                              className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium bg-[#679dcf]/10 text-[#3b74a8] hover:bg-[#679dcf]/20 disabled:opacity-50 cursor-pointer"
+                            >
+                              <FileArchive className="w-3 h-3" />
+                              {extractingFileId === file.id
+                                ? "Resolving..."
+                                : "Resolve ZIP"}
+                            </button>
+                          )}
                           <button
                             onClick={() => {
                               setMovingFile(file);
@@ -859,6 +897,17 @@ export function CaseExplorer({
                   </a>
                   {canEdit && (
                     <>
+                      {(file.name.toLowerCase().endsWith(".zip") ||
+                        file.mimeType.includes("zip")) && (
+                        <button
+                          onClick={() => handleExtractZip(file)}
+                          disabled={extractingFileId === file.id}
+                          title="Extract & resolve ZIP"
+                          className="text-[#3b74a8] hover:underline text-[11px] disabled:opacity-50 cursor-pointer"
+                        >
+                          {extractingFileId === file.id ? "..." : "Resolve"}
+                        </button>
+                      )}
                       <button
                         onClick={() => {
                           setMovingFile(file);
