@@ -4,12 +4,54 @@ import { admin } from "better-auth/plugins";
 import { nextCookies } from "better-auth/next-js";
 import { prisma } from "@/lib/prisma";
 
+function resolveBaseUrl(): string | undefined {
+  if (process.env.BETTER_AUTH_URL) return process.env.BETTER_AUTH_URL;
+  if (process.env.RAILWAY_PUBLIC_DOMAIN) {
+    return `https://${process.env.RAILWAY_PUBLIC_DOMAIN}`;
+  }
+  return process.env.NEXT_PUBLIC_APP_URL || undefined;
+}
+
 export const auth = betterAuth({
   database: prismaAdapter(prisma, {
     provider: "postgresql",
   }),
   secret: process.env.BETTER_AUTH_SECRET,
-  baseURL: process.env.BETTER_AUTH_URL || process.env.NEXT_PUBLIC_APP_URL,
+  baseURL: resolveBaseUrl(),
+  trustedOrigins: (request) => {
+    const origins = new Set<string>(["http://localhost:3000"]);
+    for (const raw of [
+      process.env.BETTER_AUTH_URL,
+      process.env.NEXT_PUBLIC_APP_URL,
+      process.env.RAILWAY_PUBLIC_DOMAIN
+        ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}`
+        : undefined,
+    ]) {
+      if (!raw) continue;
+      try {
+        origins.add(new URL(raw).origin);
+      } catch {
+        // ignore invalid URL
+      }
+    }
+    if (process.env.TRUSTED_ORIGINS) {
+      for (const o of process.env.TRUSTED_ORIGINS.split(",")) {
+        if (o.trim()) origins.add(o.trim());
+      }
+    }
+    const host =
+      request?.headers.get("x-forwarded-host") || request?.headers.get("host");
+    const proto = request?.headers.get("x-forwarded-proto") || "https";
+    if (
+      host &&
+      (host.endsWith(".up.railway.app") ||
+        host.endsWith(".vercel.app") ||
+        host.startsWith("localhost"))
+    ) {
+      origins.add(`${proto}://${host}`);
+    }
+    return Array.from(origins);
+  },
   emailAndPassword: {
     enabled: true,
     disableSignUp: true,
